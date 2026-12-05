@@ -37,8 +37,8 @@ const tasks: Record<Agent, string> = {
   campaign: "Summarize what to do next",
 };
 const viewCopy = {
-  Home: { label: "Home", title: "Fiverr Account Manager", detail: "Run your manager, review its work, and take care of buyers from one place." },
-  Campaigns: { label: "Review work", title: "Review your manager’s work", detail: "See what changed in your drafts, approve replies, and find the next step for each result." },
+  Home: { label: "Home", title: "Fiverr Account Manager", detail: "" },
+  Campaigns: { label: "Review work", title: "Results", detail: "" },
   Buyers: { label: "Buyers & orders", title: "Buyers & orders", detail: "Check Fiverr messages, prepare replies, and see orders from your seller account." },
   Agents: { label: "AI agents", title: "Agent executions", detail: "See the active task, actual outputs, tools, sources, and latest successful result from each agent." },
   Leads: { label: "Opportunities", title: "Buyer requests and contract opportunities", detail: "Review discovered opportunities, qualification evidence, and confirmed sales outcomes." },
@@ -67,6 +67,17 @@ const active = (campaign?: Pick<Campaign, "status">) => campaign?.status === "qu
 const date = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const percent = (number: number | null) => number === null ? "—" : `${(number * 100).toFixed(1)}%`;
 const counted = (amount: number, item: string, plural = `${item}s`) => `${amount} ${amount === 1 ? item : plural}`;
+const draftKinds: Record<Draft["action"], string> = { "gig-publish": "Gig draft", "profile-edit": "Profile draft",
+  message: "Buyer reply", offer: "Offer draft", promotion: "Promotion" };
+const themeKey = "fiverr-dashboard-theme";
+
+function initialTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem(themeKey);
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {}
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
 const gigHeadings = /(?:^|\n\n)(Title|Category|Current title|Suggested title|Description|Suggested description|Search tags|Tags|Proposed packages and estimated prices|FAQs|Buyer requirements|Exclusions|Thumbnail concept|Positioning|Why this gig|Package ideas|Why)\n/g;
 
 function copyableGigFields(draft: Draft) {
@@ -82,6 +93,10 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init).catch(() => {
     throw new Error("The dashboard could not reach the local app. Check that npm start is still running.");
   });
+  if (response.status === 401 && response.headers.get("X-Dashboard-Login") === "required") {
+    window.location.replace("/login");
+    throw new Error("Your local dashboard session ended. Sign in to continue.");
+  }
   if (!response.headers.get("content-type")?.includes("application/json")) {
     throw new Error("The local app did not return a result. Check the terminal where you ran npm start.");
   }
@@ -99,8 +114,20 @@ function badge(status: string, step = false) {
   return <span className={`status status-${status}`}>{status === "completed" && !step ? "Finished" : stepLabels[status] ?? status}</span>;
 }
 
+function auditWithoutDraft(step: Step) {
+  return step.result?.drafts.length === 0 && ["blocked", "invalid"].includes(step.execution?.ai.status ?? "") &&
+    (step.agent === "profile" && Boolean(step.result.publicProfile || step.result.profileReview?.before) ||
+      step.agent === "gigs" && Boolean(step.result.gigReview?.existing.length));
+}
+
+function agentBadge(step: Step) {
+  return auditWithoutDraft(step) ? <span className="status status-completed-with-results">Audit ready · AI draft unavailable</span> : badge(step.status, true);
+}
+
 function App() {
   const [view, setView] = useState<View>("Home");
+  const [theme, setTheme] = useState(initialTheme);
+  const [detailedRun, setDetailedRun] = useState("");
   const [objective, setObjective] = useState<Objective>("complete");
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState("all");
@@ -117,6 +144,11 @@ function App() {
   const resultsRef = useRef<HTMLElement>(null);
   const refresh = async () => setWorkspace(await request<Workspace>("/api/workspace"));
   const refreshDetail = async (id: string) => setDetail(await request<Detail>(`/api/campaigns/${id}`));
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem(themeKey, theme); } catch {}
+  }, [theme]);
 
   useEffect(() => {
     const location = new URL(window.location.href);
@@ -218,17 +250,12 @@ function App() {
     agent, index, draft, state: shown?.approvals.find((approval) => approval._id === `${selected}:${agent}:${index}`)?.state,
   })) ?? []);
   const artwork = campaign?.steps.find((step) => step.agent === "creative")?.result?.assets ?? [];
-  const research = campaign?.steps.find((step) => step.agent === "research")?.result;
-  const readError = research?.findings.find((finding) => finding.startsWith("Fiverr listing lookup unavailable."));
-  const fetchedGigs = research?.gigs?.filter((gig) => gig.source === "fiverr") ?? [];
-  const localGigs = research?.gigs?.filter((gig) => gig.source === "manual").length ?? 0;
   const leadStep = campaign?.steps.find((step) => step.agent === "leads");
-  const leadResults = leadStep?.result;
-  const leadSources = new Set(campaign?.input.sources ?? []);
-  if (campaign?.input.hnThread) leadSources.add("hn");
-  const leadSourceNames = [...leadSources].map((source) => workspace?.sourceRegistry?.[source]?.name ?? source);
-  if (campaign?.input.marketplace && canReadInbox) leadSourceNames.unshift("your connected Fiverr inbox");
-  const aiSteps = campaign?.steps.filter((step) => step.execution?.ai.occurred).length ?? 0;
+  const runLeadIds = leadStep?.result?.leadIds ?? [];
+  const runLeads = runLeadIds.flatMap((id) => workspace?.leads.find((lead) => lead._id === id) ?? []);
+  const leadDiscoveryWasOff = leadStep?.execution?.limitations.some((detail) => detail.startsWith("No discovery sources were enabled."));
+  const missingDrafts = campaign?.steps.filter((step) => ["profile", "gigs"].includes(step.agent) &&
+    !step.result?.drafts.length && ["blocked", "invalid"].includes(step.execution?.ai.status ?? "")).map((step) => step.agent === "profile" ? "Profile" : "Gig") ?? [];
   const hasOpenRequests = workspace?.leads.some((lead) => ["discovered", "new", "qualified", "proposal-prepared"].includes(lead.status));
   const inboxLeads = workspace?.leads.filter((lead) => lead.fiverrReply) ?? [];
   const currentRun = workspace?.campaigns.find(active);
@@ -301,14 +328,21 @@ function App() {
     if (!campaign) return;
     void act(async () => {
       const route = `/api/campaigns/${campaign._id}/drafts/${agent}/${index}`;
-      const output = await request<{ draft?: Draft }>(route, json("POST", {
-        action: action === "copy" ? "export" : action, version: shown?.versions[`${campaign._id}:${agent}:${index}`],
-      }));
-      if (output.draft && (action === "copy" || action === "export")) {
-        if (action === "copy") {
-          const text = section ? Object.entries(copyableGigFields(output.draft)).find(([label]) => label === section)?.[1] : output.draft.content;
-          if (!text) throw new Error("This field changed. Reload the draft before copying it.");
-          await navigator.clipboard.writeText(text);
+      const version = shown?.versions[`${campaign._id}:${agent}:${index}`];
+      const copy = action === "copy" || action === "approve-copy";
+      if (action === "approve-copy") await request(route, json("POST", { action: "approve", version }));
+      const output = await request<{ draft?: Draft }>(route, json("POST", { action: copy ? "export" : action, version }));
+      if (output.draft && (copy || action === "export")) {
+        if (copy) {
+          const text = section ? Object.entries(copyableGigFields(output.draft)).find(([label]) => label === section)?.[1]
+            : output.draft.action === "profile-edit" ? output.draft.content.match(/^About\n([\s\S]*?)(?:\n\nConfirmed skills|$)/)?.[1] ?? output.draft.content
+              : output.draft.content;
+          try {
+            if (!text) throw new Error("This field changed. Reload the draft before copying it.");
+            await navigator.clipboard.writeText(text);
+          } finally {
+            if (action === "approve-copy") await refreshDetail(campaign._id);
+          }
           return;
         }
         const url = URL.createObjectURL(new Blob([
@@ -321,7 +355,7 @@ function App() {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
       await Promise.all([refreshDetail(campaign._id), refresh()]);
-    }, action === "copy" ? section ? `Gig ${section} copied.` : "Draft copied." : action === "export" ? "Draft downloaded for you to use where appropriate." :
+    }, action === "approve-copy" ? "Approved and copied." : action === "copy" ? section ? `Gig ${section} copied.` : "Draft copied." : action === "export" ? "Draft downloaded." :
       action === "approve" ? "Draft approved. You can now use this version." : action === "send" ? "Reply sent through Fiverr." : undefined);
   }
 
@@ -338,54 +372,33 @@ function App() {
             onClick={() => setView(item)}>{viewCopy[item].label}</button>)}</div>
         </details>
       </nav>
-      <div className="connection"><span className={workspace ? "dot online" : "dot"} /> <span>{workspace ? "Local workspace" : "Connecting locally"}</span></div>
+      <div className="sidebar-account">
+        <div className="connection"><span className={workspace ? "dot online" : "dot"} /> <span>{workspace ? "Local workspace" : "Connecting locally"}</span></div>
+        <form action="/logout" method="post"><button type="submit">Sign out</button></form>
+      </div>
     </aside>
     <main>
       <header className="page-header"><div><h1>{viewCopy[view].title}</h1>
-        <p>{viewCopy[view].detail}</p></div>
-        <a href="https://www.fiverr.com/saadakhtar680" target="_blank" rel="noreferrer" className="profile-link">View Fiverr profile ↗</a>
+        {viewCopy[view].detail && <p>{viewCopy[view].detail}</p>}</div>
+        <button className="theme-toggle" aria-pressed={theme === "dark"} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <span aria-hidden="true">◐</span> Dark mode
+        </button>
       </header>
       {error && <div className="notice error" role="alert">{error}</div>}
       {message && <div className="notice" role="status">{message}</div>}
       {!workspace && !error && <p>Loading local workspace…</p>}
       {view === "Home" && <>
         <section className="panel start-card home-start">
-          <div><h2>Find your next opportunities</h2>
-            <p>Your manager checks public Fiverr gigs, looks for new work, and prepares profile changes, gig drafts, and buyer replies from the information available.</p>
-            <p className="muted">You’ll review the results here. Gig and profile changes are applied in Fiverr.</p>
-          </div>
+          <div><h2>Run the manager</h2>
+            <p>Find leads, prepare drafts, and make gig thumbnails in one run.</p></div>
           {currentRun ? <button className="primary" onClick={() => openResults(currentRun._id)}>View run in progress</button> :
-            <button className="primary" disabled={busy || !workspace?.settings} onClick={() => startObjective("complete")}>Run Fiverr manager</button>}
+            <button className="primary" disabled={busy || !workspace?.settings} onClick={() => startObjective("complete")}>{busy ? "Starting…" : "Run manager"}</button>}
         </section>
-        <div className="layout run home-next">
-          <section className="panel"><h2>Review what’s ready</h2>
-            <p>{pendingDrafts ? `${counted(pendingDrafts, "recent draft")} to review.` : latestRun ? "See the findings, drafts and next steps from your runs." : "Your first run will save its findings and drafts here."}</p>
-            <button disabled={!latestRun} onClick={() => latestRun && openResults(latestRun._id)}>Review latest run</button>
-          </section>
-          <section className="panel"><h2>Take care of buyers</h2>
-            <p>{sellerAccount?.connected ? "Check for new Fiverr messages, review replies before sending, and see current orders." :
-              "An authorized Fiverr connection brings buyer messages and seller orders into the app when those permissions are available."}</p>
-            <button onClick={() => setView("Buyers")}>Open buyers & orders</button>
-          </section>
-        </div>
-        {workspace && (!sellerAccount?.connected || !workspace.settings.sources.length || !workspace.costGuard) &&
-          <details className="panel setup-details run"><summary>Set up optional features</summary>
-            <ul>
-              {!sellerAccount?.connected && <li>Connect a Fiverr seller account to check its messages and orders.</li>}
-              {!workspace.settings.sources.length && <li>Enable a source to search for opportunities outside Fiverr.</li>}
-              {!workspace.costGuard && <li>Enable the included Codex allowance to create AI-assisted drafts.</li>}
-            </ul>
-            <button onClick={() => setView("Settings")}>Open Settings</button>
-          </details>}
-        {workspace?.overview && <details className="panel setup-details run"><summary>Activity totals</summary>
-          <div className="dashboard-stats">{[
-            ["Runs", workspace.overview.totalCampaigns], ["Active agents", workspace.overview.activeAgents],
-            ["Saved opportunities", workspace.overview.discovered], ["Currently qualified", workspace.overview.pipeline.qualified],
-            ["New gig drafts · recent runs", workspace.overview.draftCounts.gigs], ["Proposals · recent runs", workspace.overview.draftCounts.proposals],
-            ["Pending approvals · recent runs", workspace.overview.draftCounts.pending], ["Confirmed clients", workspace.overview.pipeline.won],
-            ["Orders in latest imported Fiverr windows", workspace.overview.observedOrders ?? "—"],
-          ].map(([label, value]) => <div className="panel" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
-        </details>}
+        {latestRun && !currentRun && <section className="panel start-card run">
+          <div><h2>Latest run</h2><p>{pendingDrafts ? `${counted(pendingDrafts, "draft")} to review across recent runs.` : date(latestRun.createdAt)}</p></div>
+          <button onClick={() => openResults(latestRun._id)}>Open results</button>
+        </section>}
+        {workspace && !workspace.costGuard && <p className="run muted">AI drafting needs one-time setup. <button onClick={() => setView("Settings")}>Open settings</button></p>}
       </>}
       {view === "Buyers" && workspace && <>
         <section className="panel start-card seller-summary">
@@ -437,69 +450,56 @@ function App() {
       </>}
       {view === "Campaigns" && <>
         {!selected && workspace && <section className="panel start-card">
-          <div><h2>No runs yet</h2><p>Run Fiverr manager to get a list of findings, drafts, and actions to review.</p></div>
-          <button className="primary" disabled={busy} onClick={() => startObjective("complete")}>Run Fiverr manager</button>
+          <div><h2>No results yet</h2><p>Your drafts and leads will appear here.</p></div>
+          <button className="primary" disabled={busy} onClick={() => startObjective("complete")}>Run manager</button>
         </section>}
         {selected && !campaign && <p className="run muted" role="status">Loading the selected run…</p>}
         {campaign && <section className="panel run run-results" ref={resultsRef} tabIndex={-1} aria-labelledby="run-heading">
-          <div className="heading"><div><h2 id="run-heading">{campaign.input.name}</h2><p className="muted">{campaign.input.focus}</p></div>{badge(campaign.status)}</div>
-          <div className="run-progress" aria-live="polite">
-            <p><strong>{completeSteps} of {campaign.steps.length} steps processed</strong>
-              {campaign.status === "queued" && " · Waiting for the run to start"}
-              {campaign.status === "running" && currentStep && ` · ${currentStep.status === "pending" ? "Next up · " : ""}${tasks[currentStep.agent]}`}
-              {campaign.status === "paused" && " · Resume to continue"}
-              {campaign.status === "failed" && " · A step needs attention"}
-            </p>
+          <div className="heading"><div><h2 id="run-heading">{active(campaign) ? "Manager is working" : campaign.status === "completed" ? "Work ready to review" : campaign.input.name}</h2>
+            <p className="muted run-date">{date(campaign.createdAt)}</p></div>{badge(campaign.status)}</div>
+          {active(campaign) && <div className="run-progress" aria-live="polite">
+            <p>{campaign.status === "queued" ? "Starting…" : currentStep ? tasks[currentStep.agent] : "Saving results…"}</p>
             <progress value={completeSteps} max={campaign.steps.length} aria-label="Run progress" />
-            {campaign.status === "failed" && <>
-              <p className="error-text">{campaign.steps.find((step) => step.status === "failed")?.error ?? campaign.log.findLast((entry) => /failed/i.test(entry.detail))?.detail}</p>
-              <p>Check the terminal where you ran <code>npm start</code>, then choose <strong>Resume</strong> to retry.</p>
-            </>}
-          </div>
+          </div>}
+          {campaign.status === "failed" && <p className="error-text">The run stopped. Retry to continue from saved results.</p>}
           <div className="actions">
             {active(campaign) && <button disabled={busy} onClick={() => control("pause")}>Pause after current task</button>}
             {["paused", "failed"].includes(campaign.status) && <button disabled={busy || currentTaskLeased} onClick={() => control("resume")}>{campaign.status === "failed" ? "Retry and resume" : "Resume"}</button>}
             {active(campaign) && !currentTaskLeased && Date.now() - Date.parse(campaign.updatedAt) >= 20_000 &&
               <button disabled={busy} onClick={() => control("resume")}>Reconnect workflow</button>}
             {!["stopped", "completed"].includes(campaign.status) && <button disabled={busy} onClick={() => control("stop")}>Stop</button>}
-            {campaign.status === "completed" && campaign.steps.some((step) => step.status === "blocked") &&
-              <button disabled={busy} onClick={() => void act(() => startRun({
-                ...campaign.input, sources: (campaign.input.sources ?? []).filter((source) => workspace?.settings?.sources.includes(source)),
-              }))}>Rerun blocked campaign</button>}
+            {campaign.status === "completed" &&
+              (missingDrafts.length > 0 && !workspace?.costGuard ? <button onClick={() => setView("Settings")}>Set up AI drafts</button> :
+                <button disabled={busy || Boolean(currentRun)} onClick={() => void act(() => startRun({
+                  ...campaign.input, sources: replyRun ? [] : workspace?.settings.sources ?? [],
+                  hnThread: workspace?.settings.sources.includes("hn") ? campaign.input.hnThread : undefined,
+                }))}>Run again</button>)}
           </div>
 
-          <div className="run-sources">
-            <h3>What this run used</h3>
-            <ul>
-              <li>{!campaign.input.marketplace ? `Public Fiverr lookup is off. ${localGigs ? `Used ${counted(localGigs, "saved gig")}.` : "Run uses available local information."}` :
-                !research ? (active(campaign) || campaign.status === "paused" ? "Waiting for the public Fiverr listing check." : "The run ended before it could check public Fiverr listings.") :
-                readError ? `Fiverr listings could not be loaded. ${localGigs ? `Used ${counted(localGigs, "saved gig")}.` : "See Market Research for the lookup details."}` :
-                `Loaded ${counted(fetchedGigs.length, "public Fiverr gig")}${localGigs ? ` and ${counted(localGigs, "saved gig")}` : ""}.`}</li>
-              <li>{leadResults?.summary ?? (leadStep?.status === "skipped" ? "Lead discovery is outside this goal." :
-                leadStep?.status === "cancelled" ? "Lead discovery was cancelled." :
-                leadSourceNames.length ? `Lead discovery will check ${leadSourceNames.join(" and ")} and saved requests.` :
-                "Lead discovery will check saved requests. No discovery sources were enabled for this run.")}</li>
-              <li>{!campaign.input.useAi ? "AI was off. Deterministic checks and local rendering can still produce results." :
-                `${aiSteps} steps recorded live inference. Cached answers and unavailable requests are labeled in the step details.`}</li>
-            </ul>
-          </div>
-          {campaign.status === "completed" && <section className="run-output" aria-labelledby="run-summary-heading">
-            <h3 id="run-summary-heading">What you can use from this run</h3>
-            <p>{drafts.length ? counted(drafts.length, "draft") : "No drafts"} · {artwork.length ? counted(artwork.length, "downloadable thumbnail") : "No thumbnails"} · {counted(leadResults?.leadIds?.length ?? 0, "qualified opportunity", "qualified opportunities")}</p>
-            {report?.plan?.actions.length ? <ol>{report.plan.actions.map((item, index) =>
-              <li key={index}><strong>{item.title}</strong> · {item.reason}</li>)}</ol> :
-              <p className="muted">See the agent results below for findings and any tasks that need attention.</p>}
-            {!!leadResults?.leadIds?.length && <button onClick={() => setView("Leads")}>View saved opportunities</button>}
+          {(!active(campaign) || drafts.length > 0 || runLeadIds.length > 0 || artwork.length > 0) &&
+            <div className="result-counts" aria-label="Run outputs">
+              <div><strong>{drafts.length}</strong><span>Drafts</span></div>
+              <div><strong>{runLeadIds.length}</strong><span>Qualified leads</span></div>
+              <div><strong>{artwork.length}</strong><span>Images</span></div>
+            </div>}
+          {missingDrafts.length > 0 && <p className="result-alert">{missingDrafts.join(" and ")} {missingDrafts.length === 2 ? "drafts are" : "draft is"} unavailable. Your other results are saved.</p>}
+          {leadDiscoveryWasOff && <p className="result-alert">Lead search was off. <button onClick={() => setView("Settings")}>Set up lead sources</button></p>}
+          {runLeadIds.length > 0 && <section className="run-output" aria-label="Qualified leads">
+            <h3>Leads to review</h3>
+            {runLeads.map((lead) => <div className="compact-lead" key={lead._id}><div><strong>{lead.title}</strong><small>
+              {workspace?.sourceRegistry[lead.source as SourceId]?.name ?? lead.source}{lead.match ? ` · ${lead.match.score}/100 fit` : ""}
+            </small></div><button onClick={() => { setQuery(lead.title); setStage("all"); setView("Leads"); }}>Review lead</button></div>)}
+            {runLeads.length < runLeadIds.length && <button onClick={() => { setQuery(""); setStage("all"); setView("Leads"); }}>Open saved opportunities</button>}
           </section>}
           {replyRun && salesResults?.drafts.length === 0 &&
             <p className="muted">No reply drafts were created. Check that your saved requests are open, relevant to your services, and allow replies.</p>}
 
           {!!drafts.length && <section className="run-output" aria-labelledby="drafts-heading">
             <h3 id="drafts-heading">Review your drafts</h3>
-            <p className="muted">Open a draft to read or edit it, then approve the version you want to use.</p>
+            <p className="muted">Open an item to review it. Publish gig and profile changes in Fiverr.</p>
             {drafts.map(({ agent, index, draft, state }) =>
               <details className="review-item" key={`${agent}:${index}`}>
-                <summary><strong>{draft.title}</strong><small>{state === "applied" ? "Used" : state === "approved" ? "Approved" : "Ready to review"}</small></summary>
+                <summary><span><small>{draftKinds[draft.action]}{draft.origin === "local-evidence" ? " · Based on existing information" : ""}</small><strong>{draft.title}</strong></span><small>{state === "applied" ? "Used" : state === "approved" ? "Approved" : "Review"}</small></summary>
                 <div className="step-body">
                   <p className="muted">{draft.target}</p>
                   <pre>{draft.content}</pre>
@@ -514,7 +514,10 @@ function App() {
                       <button disabled={busy}>Save edited draft</button>
                     </form></details>}
                   <div className="actions">
-                    {(!state || state === "revoked") && <button className="primary" disabled={busy} onClick={() => draftAction(agent, index, "approve")}>Approve draft</button>}
+                    {(!state || state === "revoked") && <>
+                      <button className="primary" disabled={busy} onClick={() => draftAction(agent, index, "approve-copy")}>Approve &amp; copy</button>
+                      <button disabled={busy} onClick={() => draftAction(agent, index, "approve")}>Approve only</button>
+                    </>}
                     {(state === "approved" || state === "applied") && <>
                       {state === "approved" && draft.action === "message" && draft.fiverrReply && sellerAccount?.connected && sellerAccount.replyEnabled &&
                         <button className="primary" disabled={busy} onClick={() => {
@@ -540,30 +543,29 @@ function App() {
               </details>)}
           </section>}
 
-          {!!artwork.length && <section className="run-output"><h3>Gig thumbnail</h3>
-            {artwork.map((asset) => <figure key={asset.id}><img src={`/api/assets/${asset.id}`} alt={asset.title} />
-              {asset.prompt && <details><summary>AI image prompt</summary><p>{asset.prompt}</p></details>}
-              <figcaption><a href={`/api/assets/${asset.id}`} download>Download thumbnail ↓</a></figcaption></figure>)}
+          {!!artwork.length && <section className="run-output"><h3>Images ready to download</h3>
+            <div className="thumbnail-grid">{artwork.map((asset, index) => <figure key={asset.id}>
+              <img src={`/api/assets/${asset.id}`} alt={asset.title} loading="lazy" />
+              <figcaption><a href={`/api/assets/${asset.id}`} download>Download image {index + 1} ↓</a></figcaption>
+            </figure>)}</div>
           </section>}
 
-          {report && <section className="run-output">
-            <h3>Campaign report</h3>
-            <p>{report.summary}</p>
-            <ul>{report.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
-          </section>}
-
-          <section className="run-output" aria-labelledby="individual-results-heading">
-            <h3 id="individual-results-heading">Individual agent results</h3>
+          <details className="run-output" key={campaign._id} onToggle={(event) => setDetailedRun(event.currentTarget.open ? campaign._id : "")}>
+            <summary>Research and run details</summary>
+            {detailedRun === campaign._id && <>
+            {report && <p className="muted">{report.summary}</p>}
             <div className="steps">{campaign.steps.map((step) =>
               <details key={step.agent} open={step.status === "failed" || undefined}>
-                <summary><span><strong>{labels[step.agent]}</strong>{step.result?.summary && <small>{step.result.summary}</small>}</span>{badge(step.status, true)}</summary>
+                <summary><span><strong>{labels[step.agent]}</strong>{step.result?.summary && <small>{step.result.summary}</small>}</span>{agentBadge(step)}</summary>
                 <AgentExecution step={step} />
               </details>)}</div>
-          </section>
-          <details className="logs"><summary>Technical log</summary><ul>{campaign.log.toReversed().map((entry, index) => <li key={index}>{date(entry.at)} · {entry.detail}</li>)}</ul></details>
+            <details className="logs"><summary>Technical log</summary><ul>{campaign.log.toReversed().map((entry, index) => <li key={index}>{date(entry.at)} · {entry.detail}</li>)}</ul></details>
+            </>}
+          </details>
         </section>}
 
-        <div className="layout run">
+        <details className="panel run"><summary>Previous runs and custom tasks</summary>
+          <div className="layout run">
           <section className="panel">
             <h2>Previous runs</h2>
             {workspace?.campaigns.length ? <div className="history">{workspace.campaigns.map((run) =>
@@ -600,7 +602,8 @@ function App() {
               </details>
             </details>
           </section>
-        </div>
+          </div>
+        </details>
       </>}
       {view === "Agents" && <div className="agent-grid">{executionOrder.map((agent) => {
         const latest = workspace?.lastResults?.find((entry) => entry._id === agent);
@@ -609,7 +612,7 @@ function App() {
         const current = currentRun?.steps.find((step) => step.agent === agent);
         const output = current ?? latest?.step;
         return <section className="panel" key={agent}>
-          <div className="heading"><h2>{labels[agent]}</h2>{output && badge(output.status, true)}</div>
+          <div className="heading"><h2>{labels[agent]}</h2>{output && agentBadge(output)}</div>
           <p>{tasks[agent]}</p>
           {currentRun && <button onClick={() => openResults(currentRun._id)}>Open {currentRun.input.name}</button>}
           {output?.result?.summary && <p className="result-summary">{output.result.summary}</p>}
@@ -819,6 +822,7 @@ function App() {
             await request("/api/settings", json("PUT", {
               focus: field(form, "focus"), aiMax: Number(field(form, "aiMax")), aiEnabled: form.has("ai"),
               shareBuyerText: form.has("shareBuyerText"),
+              codexCostConfirmed: form.has("codexCostConfirmed"),
               sources: form.getAll("sources"),
             }));
             await refresh();
@@ -830,19 +834,23 @@ function App() {
                 <p className="muted">{source.permissions} <a href={source.url} target="_blank" rel="noreferrer">Source rules ↗</a></p>
               </div>)}
             </fieldset>
-            <details className="setup-details"><summary>AI drafting options</summary>
+            <fieldset><legend>AI drafting</legend>
               <label className="check"><input name="ai" type="checkbox" defaultChecked={workspace.settings.aiEnabled} /> Use Codex to prepare drafts</label>
-              <label className="check"><input name="shareBuyerText" type="checkbox" defaultChecked={workspace.settings.shareBuyerText} /> Allow Codex to draft private buyer replies</label>
-              <p className="muted">When enabled, Codex receives the relevant buyer text with contact details removed where detected.</p>
-              <label>Maximum AI requests per run<input name="aiMax" type="number" min={1} max={8} defaultValue={workspace.settings.aiMax} required /></label>
-              <p className="muted">Codex may receive run evidence, confirmed portfolio details and redacted requirements from eligible saved requests.</p>
-            </details>
+              <label className="check"><input name="codexCostConfirmed" type="checkbox" defaultChecked={workspace.settings.codexCostConfirmed} /> I checked that automatic credit reload is off in ChatGPT.</label>
+              <p className="muted">Save this once to enable AI drafts with included Codex usage. <a href="https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-personal-plans" target="_blank" rel="noreferrer">Find your ChatGPT credit settings ↗</a></p>
+              <details className="setup-details"><summary>Privacy and request limits</summary>
+                <label className="check"><input name="shareBuyerText" type="checkbox" defaultChecked={workspace.settings.shareBuyerText} /> Allow Codex to draft private buyer replies</label>
+                <p className="muted">When enabled, Codex receives the relevant buyer text with contact details removed where detected.</p>
+                <label>Maximum AI requests per run<input name="aiMax" type="number" min={1} max={8} defaultValue={workspace.settings.aiMax} required /></label>
+                <p className="muted">Codex may receive run evidence, confirmed portfolio details and redacted requirements from eligible saved requests.</p>
+              </details>
+            </fieldset>
             <button className="primary" disabled={busy}>Save settings</button>
           </form>
         </section>
         <section className="panel"><h2>Integration checks</h2>
           <p>{workspace.costGuard ? "Included Codex use is enabled when your allowance is available." :
-            "AI drafting needs the included Codex allowance. After confirming automatic reload is off, launch with FIVERR_CODEX_RELOAD_OFF=1."}</p>
+            "AI drafts are paused. Confirm automatic credit reload is off under AI drafting, then save Settings."}</p>
           <div className="actions"><button disabled={busy} onClick={() => void act(async () => {
             await request("/api/integrations/check", json("POST", { codex: false })); await refresh();
           })}>Check local services and Fiverr</button>

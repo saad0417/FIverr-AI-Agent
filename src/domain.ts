@@ -114,12 +114,15 @@ export const settingsInput = z.object({
   aiMax: z.number().int().min(1).max(8),
   focus: text(120),
   shareBuyerText: z.boolean().default(false),
+  codexCostConfirmed: z.boolean().default(false),
 });
 export type Settings = z.infer<typeof settingsInput>;
-export const defaultSettings: Settings = { ...defaults, aiEnabled: true, shareBuyerText: false, focus: "MERN dashboards, Three.js websites, and business automation" };
+export const defaultSettings: Settings = { ...defaults, aiEnabled: true, shareBuyerText: false, codexCostConfirmed: false,
+  focus: "MERN dashboards, Three.js websites, and business automation" };
 
 export type Action = "profile-edit" | "gig-publish" | "message" | "offer" | "promotion";
-export type Draft = { action: Action; title: string; target: string; content: string; evidence?: string[]; leadId?: string; fiverrReply?: FiverrReply };
+export type Draft = { action: Action; title: string; target: string; content: string; evidence?: string[]; leadId?: string;
+  fiverrReply?: FiverrReply; origin?: "local-evidence" };
 export type Evidence = {
   id: string; label: string; observation: string; url?: string;
   kind: "observed" | "confirmed" | "metric"; observedAt?: string;

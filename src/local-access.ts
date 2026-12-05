@@ -5,7 +5,6 @@ import { resolve } from "node:path";
 
 export const keyPattern = /^[a-f\d]{64}$/;
 export const dashboardKeyPath = resolve("data/dashboard-key");
-export const dashboardAuthorization = (key: string) => `Basic ${Buffer.from(`fiverr:${key}`).toString("base64")}`;
 
 export function verifiesKey(value: string | undefined, expected: string) {
   const left = Buffer.from(value ?? "");

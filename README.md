@@ -12,7 +12,7 @@ npm run setup:n8n
 npm start
 ```
 
-Skip `npm run setup:n8n` if `n8n --version` already works. Stop an older instance of this project's launcher with Ctrl+C before updating or restarting. Wait for the authenticated readiness message, then open `http://127.0.0.1:4317`. Sign in as `fiverr` using the password in `data/dashboard-key`. Ctrl+C stops the project processes started by the launcher. Campaigns interrupted by shutdown are recovered as paused and wait for an explicit resume.
+Skip `npm run setup:n8n` if `n8n --version` already works. Stop an older instance of this project's launcher with Ctrl+C before updating or restarting. Wait for the authenticated readiness message, then open `http://127.0.0.1:4317`. The sign-in page uses `fiverr` and the existing password in `data/dashboard-key`. **Sign out** ends your dashboard session. Ctrl+C stops the project processes, and a restart requires signing in again. Campaigns interrupted by shutdown are recovered as paused and wait for an explicit resume.
 
 | Setting | Behavior |
 | --- | --- |
@@ -20,15 +20,15 @@ Skip `npm run setup:n8n` if `n8n --version` already works. Stop an older instanc
 | n8n and internal task broker | Prefer `5678` and `5679` and select distinct available localhost ports if needed. The launcher logs the chosen n8n address. Optionally pin either through `FIVERR_N8N_PORT` or `FIVERR_N8N_BROKER_PORT`. |
 | MongoDB | The project-managed instance prefers `27018` and can move to a free port. The database defaults to `fiverr_local`. Set `FIVERR_MONGODB_URI` to an existing, single loopback instance. |
 | n8n binary and data | Use `FIVERR_N8N_BIN` to point at another executable. The launcher stores the dedicated n8n SQLite database and credential in `data/n8n`. |
-| Codex cost gate | Set `FIVERR_CODEX_RELOAD_OFF=1` only after confirming automatic credit reload is disabled or unavailable for your account. |
+| Codex cost gate | Under **Settings → AI drafting**, confirm automatic credit reload is off and save once. The optional launcher override is `FIVERR_CODEX_RELOAD_OFF=1` after the same check. Setting it to `0` keeps it off for that process. |
 
 The launcher imports and publishes [campaign.json](workflows/campaign.json) and [connectivity.json](workflows/connectivity.json), validates the localhost callback, and keeps credentials private in `data/`. On restart after a definition change, it unpublishes those bundled workflows before importing and republishing them. Existing MongoDB campaign history and manually entered data are retained.
 
 ## Run a complete acquisition campaign
 
-1. In **Settings**, choose your service focus and the outside sources the app may check. For AI drafts, start with `FIVERR_CODEX_RELOAD_OFF=1 npm start` after confirming credit reload is disabled.
-2. In **Home**, click **Run Fiverr manager**. The run reviews public gigs and finds opportunities. If you connect your Fiverr account, it also imports recent buyer inquiries automatically.
-3. In **Review work**, open a draft and approve the version you want. For a gig draft, use the individual copy buttons and **Open Fiverr to edit or publish**. For a recent Fiverr inbox message, **Send reply on Fiverr** uses the approved version and connected account.
+1. In **Settings**, choose your service focus and the outside sources the app may check. To enable AI drafts, check automatic credit reload in ChatGPT, then confirm it is off under **AI drafting** and click **Save settings**.
+2. In **Home**, click **Run manager**. It reviews the public gigs, prepares drafts and images, and finds opportunities from enabled sources. If you connect your Fiverr account, it also imports recent buyer inquiries.
+3. The results open automatically. Review a draft and choose **Approve & copy** to copy the reviewed version with one action. The seller dashboard is where you apply gig and profile changes. **Send reply on Fiverr** requires an approved reply and a connected account. **Research and run details** keeps the full evidence and logs available on demand. Use **Dark mode** at the top to save your display preference.
 4. Use **Buyers & orders** to check for messages, draft replies, or see recent orders. **More tools** includes profile, publications, opportunities and performance data. Confirm real sales outcomes and import gig statistics to compare impressions, clicks and orders.
 
 ## Connect Fiverr for messages and orders
@@ -68,6 +68,10 @@ Fiverr receives official marketplace and account requests. Codex receives the re
 ### Providers and costs
 
 The app checks Codex through the installed CLI and its supported ChatGPT sign-in. It requires a readable Plus allowance and an explicit cost gate, strips API key variables from subprocesses, uses a read-only execution sandbox, never purchases credits and never switches to paid API billing. If the optional SDK module is missing, it can use the documented CLI with the same checks. The application records validated inference separately from cache reuse, failed validation and unavailability. The default budget is seven attempts per campaign and can be adjusted under Settings. [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk) · [Non-interactive Codex CLI](https://learn.chatgpt.com/docs/non-interactive-mode) · [Usage and credit behaviour](https://help.openai.com/en/articles/12642688-using-credits-for-flexible-usage-in-chatgpt-plus-pro)
+
+When Codex is paused or returns an invalid response, Profile Manager and Gig Manager can still create drafts from confirmed skills and retrieved listings. **Review work** labels these drafts **Based on existing information**. A new gig also needs an observed comparison that supports its scope and prices. When there is too little information to draft, the saved audit explains what is missing. The app pauses inference if Codex reports that included usage is unavailable or an available credit balance could be drawn.
+
+When Codex sends an answer that fails validation, the agent shows which field or evidence reference failed without storing the rejected text. One correction can use spare requests within the campaign's limit. If a report says external lead discovery was off, choose your sources in **Settings** and save them. **Run again** uses the currently enabled sources.
 
 Official Fiverr MCP provides public profile details, published gigs and comparable offers. The documented REST API provides private inbox and seller order access with approved OAuth credentials. Gig creation and publishing, profile changes, custom offers, order fulfillment and private gig analytics still use Fiverr's interface. Search performance can be improved through relevant listings and measured with real gig statistics. Fiverr controls search placement and buyers choose whether to order. [Official Fiverr MCP](https://es.fiverr.com/mcp/documentation) · [Seller API reference](https://www.fiverr.com/docs/sellers) · [Inbox API](https://www.fiverr.com/docs/inbox) · [Fiverr search](https://help.fiverr.com/hc/en-us/articles/37332082211217-Fiverr-s-search-and-recommendation-system)
 

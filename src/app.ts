@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import express, { type ErrorRequestHandler } from "express";
 import { z } from "zod";
@@ -7,13 +8,14 @@ import { ManualSellerExecution, sellerCapabilities } from "./execution.ts";
 import { assetDirectory, assetIdPattern, importArtwork } from "./media.ts";
 import { analyzeMetrics, readMetricCsv } from "./metrics.ts";
 import { dashboardPort, defaultMongoPort, defaultN8nPort, readN8nPort } from "./local-ports.ts";
-import { creditReloadOff, runCodexDetailed } from "./codex.ts";
+import { codexSetupMessage, creditReloadOff, runCodexDetailed } from "./codex.ts";
 import { marketSnapshot } from "./marketplace.ts";
 import { leadSourceRegistry, permitsDraft } from "./leads.ts";
 import { serializeInference } from "./reasoning.ts";
 import { FiverrSellerApi, SellerApiError, sellerApiConfig } from "./seller-api.ts";
 import { deliverSellerReply, syncSellerInquiries } from "./seller-work.ts";
-import { dashboardAuthorization, isDirectLoopback, keyPattern, verifiesKey } from "./local-access.ts";
+import { isDirectLoopback, keyPattern, verifiesKey } from "./local-access.ts";
+import { loginPage } from "./login-page.ts";
 import type { Store } from "./store.ts";
 
 export const appPort = dashboardPort;
@@ -24,6 +26,10 @@ const controls = z.enum(["pause", "resume", "stop"]);
 const identity = z.string().uuid();
 const sellerCookie = "fiverr_oauth_state";
 const sellerCookieOptions = { httpOnly: true, sameSite: "lax" as const, path: "/api/seller/callback" };
+const sessionCookie = "fiverr_dashboard_session";
+const sessionOptions = { httpOnly: true, sameSite: "lax" as const, path: "/" };
+const sessionTime = 12 * 60 * 60_000;
+const sessionToken = (cookie?: string) => cookie?.match(/(?:^|;\s*)fiverr_dashboard_session=([A-Za-z0-9_-]{43})(?:;|$)/)?.[1];
 
 export function workflowDispatcher(secret: string, n8nPort: number) {
   const n8nOrigin = `http://127.0.0.1:${n8nPort}`;
@@ -71,7 +77,15 @@ export function createApp(store: Store, secret: string, dashboardKey: string) {
   if (!keyPattern.test(secret) || !keyPattern.test(dashboardKey) || secret === dashboardKey) {
     throw new Error("Both distinct local access keys must be initialized by the launcher.");
   }
-  const browserAuthorization = dashboardAuthorization(dashboardKey);
+  const sessions = new Map<string, number>();
+  function activeSession(cookie?: string) {
+    const token = sessionToken(cookie);
+    if (!token) return false;
+    const expires = sessions.get(token);
+    if (expires && expires > Date.now()) return true;
+    sessions.delete(token);
+    return false;
+  }
   const n8nPort = readN8nPort(process.env.FIVERR_N8N_PORT) ?? defaultN8nPort;
   const brokerPort = readN8nPort(process.env.N8N_RUNNERS_BROKER_PORT, "N8N_RUNNERS_BROKER_PORT");
   const mongoPort = process.env.FIVERR_MONGODB_URI
@@ -86,7 +100,7 @@ export function createApp(store: Store, secret: string, dashboardKey: string) {
       "X-Content-Type-Options": "nosniff",
       "Cross-Origin-Resource-Policy": "same-origin",
       "X-Frame-Options": "DENY",
-      "Referrer-Policy": "no-referrer",
+      "Referrer-Policy": "same-origin",
       "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       "Cache-Control": "no-store",
     });
@@ -96,17 +110,46 @@ export function createApp(store: Store, secret: string, dashboardKey: string) {
     if (/^\/internal(?:\/|$)/i.test(req.path)) {
       if (!verifiesKey(req.get(keyHeader), secret)) return next(new HttpError(403, "Workflow authentication failed."));
     } else {
-      const localPage = req.method === "GET" && ["/", "/api/seller/callback"].includes(req.path) && req.get("sec-fetch-mode") === "navigate";
+      const localPage = req.method === "GET" && ["/", "/login", "/api/seller/callback"].includes(req.path) && req.get("sec-fetch-mode") === "navigate";
       if ((req.get("sec-fetch-site") === "cross-site" && !localPage) ||
         (!["GET", "HEAD"].includes(req.method) && req.get("origin") !== localOrigin)) {
         return next(new HttpError(403, "Local application origin required."));
       }
-      if (!verifiesKey(req.get("authorization"), browserAuthorization)) {
-        res.set("WWW-Authenticate", 'Basic realm="Fiverr Account Manager"');
-        return next(new HttpError(401, "Sign in with username fiverr and the key in data/dashboard-key."));
+      const publicLogin = req.path === "/login" || (req.path === "/login.css" && ["GET", "HEAD"].includes(req.method));
+      const readiness = req.path === "/api/health" && req.method === "GET" && verifiesKey(req.get(keyHeader), secret);
+      if (!publicLogin && !readiness && !activeSession(req.get("cookie"))) {
+        if (req.method === "GET" && (req.path === "/" || req.path === "/api/seller/callback")) return res.redirect(303, "/login");
+        res.set("X-Dashboard-Login", "required");
+        return next(new HttpError(401, "Sign in to the local dashboard."));
       }
     }
     next();
+  });
+  app.get("/login", (req, res) => {
+    if (activeSession(req.get("cookie"))) return res.redirect(303, "/");
+    return res.type("html").send(loginPage());
+  });
+  app.get("/login.css", (_, res) => res.sendFile(resolve("client/login.css"), { cacheControl: false }));
+  app.post("/login", express.urlencoded({ extended: false, limit: "4kb", parameterLimit: 2 }), (req, res) => {
+    const login = z.object({ username: z.literal("fiverr"), password: z.string().trim().max(128) }).safeParse(req.body);
+    if (!login.success || !verifiesKey(login.data.password, dashboardKey)) {
+      return res.status(401).type("html").send(loginPage(true));
+    }
+    const previous = sessionToken(req.get("cookie"));
+    if (previous) sessions.delete(previous);
+    const now = Date.now();
+    for (const [token, expires] of sessions) if (expires <= now) sessions.delete(token);
+    if (sessions.size >= 12) sessions.delete(sessions.keys().next().value!);
+    const token = randomBytes(32).toString("base64url");
+    sessions.set(token, now + sessionTime);
+    res.cookie(sessionCookie, token, { ...sessionOptions, maxAge: sessionTime });
+    return res.redirect(303, "/");
+  });
+  app.post("/logout", (req, res) => {
+    const token = sessionToken(req.get("cookie"));
+    if (token) sessions.delete(token);
+    res.clearCookie(sessionCookie, sessionOptions);
+    res.redirect(303, "/login");
   });
   app.use(express.json({ limit: "300kb" }));
 
@@ -204,10 +247,10 @@ export function createApp(store: Store, secret: string, dashboardKey: string) {
         ({ _id, input, status, createdAt, updatedAt, activeAgents: steps.filter((step) => step.status === "running").length })),
       leads, gigs, metrics: analyzeMetrics(metrics), artwork, sellerAccount, capabilities: manual.capabilities,
       detectedCapabilities: sellerCapabilities(diagnostics?.tools.filter((tool) => tool.status === "ok" || tool.status === "empty").map((tool) => tool.name) ?? [], sellerAccount),
-      settings: settings ?? defaultSettings, sourceRegistry: leadSourceRegistry, diagnostics, publicProfile, lastResults, lastSuccesses,
+      settings: { ...defaultSettings, ...settings }, sourceRegistry: leadSourceRegistry, diagnostics, publicProfile, lastResults, lastSuccesses,
       overview: { totalCampaigns, pipeline, draftCounts, observedOrders: observedOrders.length ? observedOrders.reduce((a, b) => a + b, 0) : null,
         discovered: leadCounts.reduce((a, b) => a + b.count, 0), activeAgents: campaigns.reduce((total, item) => total + item.steps.filter((step) => step.status === "running").length, 0) },
-      costGuard: creditReloadOff(),
+      costGuard: creditReloadOff(settings?.codexCostConfirmed),
     });
   });
 
@@ -248,8 +291,10 @@ export function createApp(store: Store, secret: string, dashboardKey: string) {
       })(),
       (async () => {
         if (!askCodex) return;
-        if (!creditReloadOff()) {
-          ai = { status: "blocked", occurred: false, detail: "The cost gate is off. Enable it in the terminal after confirming credit reload is disabled." };
+        const settings = await store.settings.findOne({ _id: "operator" });
+        const confirmed = settings?.codexCostConfirmed === true;
+        if (!creditReloadOff(confirmed)) {
+          ai = { status: "blocked", occurred: false, detail: codexSetupMessage };
           return;
         }
         const started = Date.now();
@@ -257,7 +302,7 @@ export function createApp(store: Store, secret: string, dashboardKey: string) {
         try {
           const schema = z.strictObject({ connection: z.literal("ok") });
           const run = await serializeInference(() => runCodexDetailed('Return the JSON object {"connection":"ok"}. Do not use tools.',
-            z.toJSONSchema(schema, { target: "draft-7" }), () => { occurred = true; }, signal));
+            z.toJSONSchema(schema, { target: "draft-7" }), () => { occurred = true; }, signal, "auto", confirmed));
           schema.parse(run.value);
           ai = { status: "inferred", occurred: true, driver: run.driver, usage: run.usage, quota: run.quota, ms: Date.now() - started };
         } catch (error) {

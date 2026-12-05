@@ -36,6 +36,7 @@ type Quota = {
   limitId?: string | null;
   primary?: QuotaWindow | null;
   secondary?: QuotaWindow | null;
+  credits?: { hasCredits: boolean; unlimited: boolean } | null;
 };
 type AccountReply = {
   id?: number;
@@ -43,13 +44,18 @@ type AccountReply = {
   result?: {
     account?: { type?: string; planType?: string };
     rateLimits?: Quota;
-    rateLimitsByLimitId?: Record<string, Quota>;
+    rateLimitsByLimitId?: Record<string, Quota> | null;
+    ordinaryUsageAllowed?: boolean | null;
   };
 };
 
 type RawUsage = { input_tokens: number; cached_input_tokens?: number; output_tokens: number };
 const usageOf = (usage?: RawUsage | null) => usage && Number.isFinite(usage.input_tokens) && Number.isFinite(usage.output_tokens)
   ? { input: usage.input_tokens, cachedInput: usage.cached_input_tokens ?? 0, output: usage.output_tokens } : undefined;
+
+function readModelJson(message: string): unknown {
+  try { return JSON.parse(message); } catch { return undefined; }
+}
 
 export async function checkIncludedAllowance(stateDirectory: string, abort?: AbortSignal) {
   const child = spawn("codex", [
@@ -95,16 +101,7 @@ export async function checkIncludedAllowance(stateDirectory: string, abort?: Abo
             assert.equal(reply.result?.account?.planType, "plus", "Could not confirm the existing ChatGPT Plus plan.");
             send({ id: 3, method: "account/rateLimits/read" });
           } else {
-            const quota = reply.result?.rateLimitsByLimitId?.codex ?? reply.result?.rateLimits;
-            assert(quota?.primary && (!quota.limitId || quota.limitId === "codex"), "Included Codex allowance is unavailable.");
-            for (const window of [quota.primary, quota.secondary]) {
-              if (!window) continue;
-              assert(
-                Number.isFinite(window.usedPercent) && window.usedPercent >= 0 && window.usedPercent < 100,
-                "Codex included quota is exhausted or unavailable.",
-              );
-            }
-            resolve({ primaryUsed: quota.primary.usedPercent, secondaryUsed: quota.secondary?.usedPercent });
+            resolve(includedQuota(reply.result));
           }
         } catch (error) {
           reject(error);
@@ -119,7 +116,26 @@ export async function checkIncludedAllowance(stateDirectory: string, abort?: Abo
   }
 }
 
-export const creditReloadOff = () => (process.env.FIVERR_CODEX_RELOAD_OFF ?? process.env.FIVERR_PHASE0_CREDIT_RELOAD_OFF) === "1";
+export function includedQuota(result: AccountReply["result"]) {
+  const quota = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits;
+  assert(quota?.primary && (!quota.limitId || quota.limitId === "codex"), "Included Codex allowance is unavailable.");
+  assert(result?.ordinaryUsageAllowed !== false, "Codex currently says included usage is unavailable.");
+  assert(!quota.credits?.hasCredits && !quota.credits?.unlimited &&
+    !result?.rateLimits?.credits?.hasCredits && !result?.rateLimits?.credits?.unlimited,
+    "Codex reports an available credit balance. This app uses only included usage and pauses when credits could be drawn.");
+  for (const window of [quota.primary, quota.secondary]) {
+    if (!window) continue;
+    assert(Number.isFinite(window.usedPercent) && window.usedPercent >= 0 && window.usedPercent < 100,
+      "Codex included quota is exhausted or unavailable.");
+  }
+  return { primaryUsed: quota.primary.usedPercent, secondaryUsed: quota.secondary?.usedPercent };
+}
+
+export const codexSetupMessage = "In Settings → AI drafting, confirm automatic credit reload is off to enable AI drafts.";
+export const creditReloadOff = (saved = false) => {
+  const configured = process.env.FIVERR_CODEX_RELOAD_OFF ?? process.env.FIVERR_PHASE0_CREDIT_RELOAD_OFF;
+  return configured === undefined ? saved : configured === "1";
+};
 
 type CodexOutput = { value: unknown; driver: "sdk" | "cli"; usage?: AiUse["usage"]; quota: NonNullable<AiUse["quota"]> };
 
@@ -161,7 +177,7 @@ async function execCli(prompt: string, outputSchema: Record<string, unknown>, wo
       : `Codex CLI did not return a structured message (exit ${exit}).`));
     onInference();
     assert(!sideEffect, "Codex CLI attempted an unrequested tool action.");
-    return { value: JSON.parse(message) as unknown, usage: usageOf(usage) ?? undefined };
+    return { value: readModelJson(message), usage: usageOf(usage) ?? undefined };
   } finally {
     lines.close();
     if (child.exitCode === null) child.kill();
@@ -169,7 +185,8 @@ async function execCli(prompt: string, outputSchema: Record<string, unknown>, wo
 }
 
 export async function runCodexDetailed(prompt: string, outputSchema: Record<string, unknown>,
-  onInference = () => {}, abort?: AbortSignal, mode: "sdk" | "auto" = "auto"): Promise<CodexOutput> {
+  onInference = () => {}, abort?: AbortSignal, mode: "sdk" | "auto" = "auto", costConfirmed = false): Promise<CodexOutput> {
+  assert(creditReloadOff(costConfirmed), codexSetupMessage);
   const temporary = await mkdtemp(join(root, ".phase0-task-"));
   try {
     const stateDirectory = join(temporary, "state");
@@ -179,9 +196,6 @@ export async function runCodexDetailed(prompt: string, outputSchema: Record<stri
     abort?.throwIfAborted();
     const quota = await checkIncludedAllowance(stateDirectory, abort);
     abort?.throwIfAborted();
-    assert(creditReloadOff(),
-      "Confirm automatic credit reload is off or unavailable before allowing the live inference.",
-    );
     const config = ['forced_login_method="chatgpt"', 'model_provider="openai"', `sqlite_home=${JSON.stringify(stateDirectory)}`];
     const signal = AbortSignal.any([AbortSignal.timeout(68_000), ...(abort ? [abort] : [])]);
     let Codex: LocalCodex;
@@ -211,7 +225,7 @@ export async function runCodexDetailed(prompt: string, outputSchema: Record<stri
       result.items.every(({ type }) => type === "reasoning" || type === "agent_message"),
       "The audit run used an unexpected agent capability.",
     );
-    return { value: JSON.parse(result.finalResponse) as unknown, driver: "sdk", usage: usageOf(result.usage) ?? undefined, quota };
+    return { value: readModelJson(result.finalResponse), driver: "sdk", usage: usageOf(result.usage) ?? undefined, quota };
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }

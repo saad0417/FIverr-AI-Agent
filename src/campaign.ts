@@ -256,7 +256,7 @@ export class CampaignService {
         agent === "campaign" ? this.store.campaigns.find({ _id: { $ne: id } }).sort({ createdAt: -1 }).limit(4)
           .project<Campaign>({ "input.name": 1, status: 1, "steps.agent": 1, "steps.result.leadIds": 1 }).toArray() : [],
         agent === "profile" ? this.store.publicProfiles.findOne({ _id: sellerName }) : null,
-        ["leads", "sales"].includes(agent) ? this.store.settings.findOne({ _id: "operator" }) : null,
+        record.input.useAi || ["leads", "sales"].includes(agent) ? this.store.settings.findOne({ _id: "operator" }) : null,
       ]);
       signal.throwIfAborted();
       const approved = agent === "leads" ? operatorSettings?.sources ?? [] : undefined;
@@ -267,10 +267,16 @@ export class CampaignService {
         ...record.input, sources: [...requestedSources].filter((source) => approved.includes(source)),
         hnThread: approved.includes("hn") ? record.input.hnThread : undefined,
       } : record.input;
-      const previousAi = record.steps.find((entry) => entry.execution?.ai.status === "blocked")
-        ?.execution?.ai.detail;
-      const priorStop = previousAi && /quota|allowance|reload|user namespace|login|authenticated|exited|timeout|preflight/i.test(previousAi)
-        ? previousAi : undefined;
+      const priorStop = record.steps.map((step) => step.execution?.ai).find((ai) => ai?.status === "blocked" && ai.detail &&
+        /quota is exhausted|allowance is unavailable|included usage is unavailable|credit balance|user namespace|not in ChatGPT mode|confirm the existing ChatGPT Plus plan|preflight exited/i.test(ai.detail))?.detail;
+      const claimAi = async (correction = false) => (await this.update(id, (current) => {
+        if (current.runId !== runId || !current.steps.some((step) => step.lease === lease)) return false;
+        const pending = correction ? current.steps.filter((step) => step.status === "pending" &&
+          (step.agent !== "campaign" || current.input.objective === "performance")).length : 0;
+        if ((current.aiCalls ?? 0) + pending >= (current.input.aiMax ?? defaults.aiMax)) return false;
+        current.aiCalls = (current.aiCalls ?? 0) + 1;
+        return true;
+      })).value;
       const context = {
         input, discoveryRemoved, inboxCheck, shareBuyerText: operatorSettings?.shareBuyerText === true,
         profile: profile ?? defaultProfile,
@@ -291,12 +297,9 @@ export class CampaignService {
           enabled: record.input.useAi,
           signal,
           stopReason: priorStop,
-          claim: async () => (await this.update(id, (current) => {
-            if (current.runId !== runId || !current.steps.some((step) => step.lease === lease)) return false;
-            if ((current.aiCalls ?? 0) >= (current.input.aiMax ?? defaults.aiMax)) return false;
-            current.aiCalls = (current.aiCalls ?? 0) + 1;
-            return true;
-          })).value,
+          costConfirmed: operatorSettings?.codexCostConfirmed === true,
+          claim: claimAi,
+          claimRepair: agent === "profile" || agent === "gigs" || agent === "sales" ? () => claimAi(true) : undefined,
           cache: {
             get: async (key: string) => (await this.store.cache.findOne({ _id: `ai:${key}`, expiresAt: { $gt: new Date() } }))?.value,
             put: async (key: string, value: unknown) => {

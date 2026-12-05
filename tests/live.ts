@@ -10,16 +10,12 @@ import { runCodexDetailed } from "../src/codex.ts";
 import { z } from "zod";
 import { checkCodex } from "../phase0/codex.ts";
 import { dashboardPort, defaultMongoPort, readN8nPort } from "../src/local-ports.ts";
-import { dashboardAuthorization, dashboardKeyPath } from "../src/local-access.ts";
+import { dashboardKeyPath } from "../src/local-access.ts";
 
 const app = `http://127.0.0.1:${dashboardPort}`;
-const dashboardKey = await readFile(dashboardKeyPath, "utf8").then((value) => value.trim(), () => "");
-const http = (url: string, options?: RequestInit) => {
-  const headers = new Headers(options?.headers);
-  if (url.startsWith(`${app}/`) && dashboardKey) headers.set("Authorization", dashboardAuthorization(dashboardKey));
-  return fetch(url, { ...options, headers, redirect: "error", signal: AbortSignal.timeout(5_000) });
-};
-const appHealth = http(`${app}/api/health`).then(async (response) => {
+const workflowKey = await readFile("data/workflow-key", "utf8").then((value) => value.trim(), () => "");
+const http = (url: string, options?: RequestInit) => fetch(url, { redirect: "error", ...options, signal: AbortSignal.timeout(5_000) });
+const appHealth = http(`${app}/api/health`, { headers: { "x-fiverr-workflow-key": workflowKey } }).then(async (response) => {
   assert(response.ok, `Express health returned HTTP ${response.status}`);
   const data = await response.json();
   const n8nPort = readN8nPort(String(data.n8nPort), "n8n health port");
@@ -108,14 +104,20 @@ await run("n8n to Express authenticated callback", async () => {
 
 if (process.argv.includes("--campaign")) {
   await run("Real n8n campaign with all seven agents", async () => {
+    const dashboardKey = (await readFile(dashboardKeyPath, "utf8")).trim();
+    const login = await http(`${app}/login`, { method: "POST", redirect: "manual", headers: { origin: app },
+      body: new URLSearchParams({ username: "fiverr", password: dashboardKey }) });
+    assert.equal(login.status, 303, "Dashboard sign-in failed.");
+    const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
+    assert(cookie, "Dashboard sign-in did not set a session.");
     const started = await http(`${app}/api/campaigns`, {
-      method: "POST", headers: { "content-type": "application/json", origin: app },
+      method: "POST", headers: { "content-type": "application/json", origin: app, cookie },
       body: JSON.stringify({ name: "Local integration smoke test", focus: "React dashboard", marketplace: false, useAi: false, sources: [] }),
     });
     assert(started.ok, `HTTP ${started.status}`);
     const id = (await started.json() as Campaign)._id;
     for (let attempt = 0; attempt < 35; attempt++) {
-      const response = await http(`${app}/api/campaigns/${id}`);
+      const response = await http(`${app}/api/campaigns/${id}`, { headers: { cookie } });
       assert(response.ok);
       const { campaign } = await response.json() as { campaign: Campaign };
       assert(campaign.status !== "failed", campaign.log.at(-1)?.detail ?? "Campaign failed.");
@@ -127,7 +129,7 @@ if (process.argv.includes("--campaign")) {
         assert(asset?.origin === "local-layout", "No persisted local thumbnail was produced.");
         const report = campaign.steps.find((step) => step.agent === "campaign")?.result;
         assert(report?.plan?.actions.length && /image files/.test(report.summary), "No actionable campaign report was stored.");
-        const download = await http(`${app}/api/assets/${asset.id}`);
+        const download = await http(`${app}/api/assets/${asset.id}`, { headers: { cookie } });
         assert(download.ok && download.headers.get("content-type")?.startsWith("image/png"), "Thumbnail could not be downloaded.");
         const image = await sharp(Buffer.from(await download.arrayBuffer())).metadata();
         assert.deepEqual([image.format, image.width, image.height], ["png", 1280, 769]);

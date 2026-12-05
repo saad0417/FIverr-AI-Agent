@@ -14,6 +14,14 @@ import { rankComparables } from "../src/marketplace.ts";
 
 const input = { name: "Local integration feature check", focus: "React dashboard", marketplace: false, useAi: false };
 
+test("lead discovery reports skipped when no sources or saved requests are available", async () => {
+  const run = await executeAgent("leads", { input, profile: defaultProfile, gigs: [], leads: [], previous: {},
+    signal: AbortSignal.timeout(1000), async saveLeads() { throw new Error("Unexpected attempt to save an invented request"); } });
+  assert.equal(run.result.outcome, "skipped");
+  assert.match(run.result.summary, /No approved sources/);
+  assert.deepEqual(run.result.leadIds, []);
+});
+
 test("HN discovery verifies a freelance thread posted by a different author and excludes sellers", async (t) => {
   const time = Math.floor(Date.now() / 1000) - 3600;
   const title = "Ask HN: Freelancer? Seeking freelancer?";

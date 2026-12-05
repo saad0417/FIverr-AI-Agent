@@ -3,7 +3,8 @@ import { agentOrder, defaults, objectiveLabels, type Agent, type AiUse, type Cam
 import { discoverHn, discoverRemotive, leadSourceRegistry, permitsDraft, qualifyLead } from "./leads.ts";
 import { fiverrEndpoint, gigUrl, marketSnapshot, sellerUrl } from "./marketplace.ts";
 import { renderThumbnail } from "./media.ts";
-import { reason, type ReasoningOptions } from "./reasoning.ts";
+import { newGigSchema, reason, type ReasoningOptions } from "./reasoning.ts";
+import { localAbout, localDashboardOffer, localGigEdit } from "./local-drafts.ts";
 
 export type AgentContext = {
   input: CampaignInput;
@@ -79,7 +80,7 @@ class Recorder {
       enabled: false, claim: async () => false, signal: this.ctx.signal,
     }, this.ctx.invokeForTest);
     this.ai = outcome.ai;
-    if (outcome.ai.detail && outcome.ai.status !== "cached") this.limitations.push(outcome.ai.detail);
+    if (outcome.ai.detail && !["cached", "inferred"].includes(outcome.ai.status)) this.limitations.push(outcome.ai.detail);
     return outcome.value;
   }
 
@@ -139,7 +140,6 @@ const profile: AgentFn = async (ctx, trace) => {
     ...basics(ctx),
     ...(observed ? [{ id: "public-profile", label: observed.title || "Public Fiverr About", observation: observed.about,
       kind: "observed" as const, url: observed.source, observedAt: observed.observedAt }] : []),
-    ...marketFacts(ctx.previous.research).slice(0, 4),
   ];
   const findings = [];
   if (!observed?.about) trace.limitations.push("Current public About text is unavailable. A before-and-after comparison requires a successful public read.");
@@ -149,16 +149,25 @@ const profile: AgentFn = async (ctx, trace) => {
     if (ctx.profile.portfolio.length === 0) findings.push("A verified project could support the service claims in the current About section.");
   }
   const ai = await trace.ask("profile", { hasPublicAbout: !!observed?.about, visibleSkills: observed?.skills ?? [] });
-  if (!ai) return {
-    ...outcome("Collected profile evidence and identified what needs review.", findings, [], blockedAi(trace.ai) ? "blocked" : undefined),
-    publicProfile: observed, profileReview: { before: observed?.about ?? "", after: "", skills: ctx.profile.skills, portfolio: [], rationale: findings },
-  };
+  const local = !ai && ctx.input.useAi ? localAbout(ctx.profile, observed) : undefined;
+  const draft = ai ?? local;
+  if (!draft) {
+    const audited = Boolean(observed?.about || observed?.title);
+    const summary = audited ? "Profile audit ready. AI About draft was not created." : "Saved profile recommendations are available.";
+    return {
+      ...outcome(summary, findings, [], !audited && blockedAi(trace.ai) ? "blocked" : "completed-with-results"),
+      publicProfile: observed, profileReview: { before: observed?.about ?? "", after: "", skills: ctx.profile.skills, portfolio: [], rationale: findings },
+    };
+  }
   const confirmed = new Set(ctx.profile.skills.map((skill) => skill.toLowerCase()));
-  const skills = [...new Set(ai.skills.filter((skill) => confirmed.has(skill.toLowerCase())))];
-  return { ...outcome("Prepared a before-and-after Fiverr profile review.", ai.rationale, [{
-    action: "profile-edit", title: "Fiverr About and skills draft", target: sellerUrl, evidence: ai.evidence,
-    content: `About\n${ai.about}\n\nConfirmed skills to highlight\n${lines(skills)}\n\nPortfolio suggestions\n${lines(ai.portfolio)}`,
-  }]), publicProfile: observed, profileReview: { before: observed?.about ?? "", after: ai.about, skills, portfolio: ai.portfolio, rationale: ai.rationale } };
+  const skills = local ? local.skills : [...new Set(draft.skills.filter((skill) => confirmed.has(skill.toLowerCase())))];
+  if (local) trace.addTool("Local profile draft from confirmed skills", "ok", Date.now(), { count: 1 });
+  return { ...outcome("Fiverr About draft ready to review.", draft.rationale, [{
+    action: "profile-edit", title: "Fiverr About and skills draft", target: sellerUrl, evidence: draft.evidence,
+    ...(local ? { origin: "local-evidence" as const } : {}),
+    content: `About\n${draft.about}\n\nConfirmed skills to highlight\n${lines(skills)}` +
+      (draft.portfolio.length ? `\n\nPortfolio suggestions\n${lines(draft.portfolio)}` : ""),
+  }]), publicProfile: observed, profileReview: { before: observed?.about ?? "", after: draft.about, skills, portfolio: draft.portfolio, rationale: draft.rationale } };
 };
 
 function overlap(a: Gig, b: Gig) {
@@ -212,21 +221,48 @@ const gigs: AgentFn = async (ctx, trace) => {
     requestNew, requestExisting,
   }) : undefined;
   const drafts: Draft[] = [];
+  const drafted = new Set<string>();
+  const titles = new Set<string>();
+  function addEdit(gig: Gig, edit: NonNullable<ReturnType<typeof localGigEdit>> & { evidence: string[] }, local = false) {
+    reviewed.find((entry) => entry.id === gig._id)?.findings.push(edit.rationale, ...edit.packageChanges);
+    drafted.add(gig._id);
+    titles.add(edit.title);
+    const sections = [`Current title\n${gig.title}`, `Suggested title\n${edit.title}`, `Suggested description\n${edit.description}`];
+    if (edit.tags.length) sections.push(`Tags\n${edit.tags.join(", ")}`);
+    if (edit.packageChanges.length) sections.push(`Package ideas\n${lines(edit.packageChanges)}`);
+    sections.push(`Why\n${edit.rationale}`);
+    drafts.push({ action: "gig-publish", title: `Improve ${gig.title}`, target: gigUrl(gig), evidence: edit.evidence,
+      ...(local ? { origin: "local-evidence" as const } : {}), content: sections.join("\n\n") });
+  }
   for (const edit of requestExisting ? ai?.edits ?? [] : []) {
     const gig = current.find((item) => item._id === edit.id);
-    if (!gig) continue;
-    reviewed.find((entry) => entry.id === gig._id)?.findings.push(edit.rationale, ...edit.packageChanges);
-    drafts.push({ action: "gig-publish", title: `Improve ${gig.title}`, target: gigUrl(gig), evidence: edit.evidence,
-      content: `Current title\n${gig.title}\n\nSuggested title\n${edit.title}\n\nSuggested description\n${edit.description}\n\nTags\n${edit.tags.join(", ")}\n\nPackage ideas\n${lines(edit.packageChanges)}\n\nWhy\n${edit.rationale}` });
+    if (gig && !drafted.has(gig._id)) addEdit(gig, edit);
   }
-  const newGig = requestNew && ai?.newGig &&
+  if (ctx.input.useAi && requestExisting) {
+    const start = Date.now();
+    let count = 0;
+    for (const [index, gig] of current.slice(0, 6).entries()) {
+      if (drafted.has(gig._id)) continue;
+      const edit = localGigEdit(gig, titles);
+      if (!edit) continue;
+      addEdit(gig, { ...edit, evidence: [`gig-${index + 1}`] }, true);
+      count++;
+    }
+    if (count) trace.addTool("Local drafts from existing gig scopes", "ok", start, { count });
+  }
+  const validatedNew = requestNew && ai?.newGig &&
     ai.newGig.evidence.some((id) => marketContext.some((entry) => entry.id === id)) &&
     ai.newGig.evidence.some((id) => /^(skill-|work-|experience|gig-)/.test(id)) ? ai.newGig : undefined;
-  if (requestNew && ai?.newGig && !newGig) trace.limitations.push("The new gig omitted a required market or capability reference and was rejected.");
-  if (newGig) drafts.push({ action: "gig-publish", title: newGig.title, target: "Create a gig in Fiverr", content: exportGig(newGig), evidence: newGig.evidence });
+  if (requestNew && ai?.newGig && !validatedNew) trace.limitations.push("The AI-proposed offer omitted a required market or capability reference.");
+  const local = !validatedNew && ctx.input.useAi && requestNew
+    ? newGigSchema.safeParse(localDashboardOffer(ctx.input.focus, ctx.profile, current, market?.comparisons)).data : undefined;
+  const newGig = validatedNew ?? local;
+  if (local) trace.addTool("Local offer from a matching published comparable", "ok", Date.now(), { count: 1 });
+  if (newGig) drafts.push({ action: "gig-publish", title: newGig.title, target: "Create a gig in Fiverr", content: exportGig(newGig), evidence: newGig.evidence,
+    ...(local ? { origin: "local-evidence" as const } : {}) });
   return { ...outcome(`Audited ${reviewed.length} existing gigs and prepared ${drafts.length} listing drafts.`,
     reviewed.flatMap((item) => item.findings.slice(0, 1).map((finding) => `${item.title} · ${finding}`)), drafts,
-    !drafts.length && (blockedAi(trace.ai) || (!reviewed.length && !requestNew)) ? "blocked" : undefined),
+    !drafts.length && !reviewed.length ? (blockedAi(trace.ai) || market?.outcome === "blocked" ? "blocked" : "completed-with-no-matches") : undefined),
     gigs: current, gigReview: { existing: reviewed, newGig } };
 };
 
@@ -309,9 +345,11 @@ const leads: AgentFn = async (ctx, trace) => {
     ...ranked.map(({ title, match, contactMethod }) => `${title} · ${match?.score}/100 · ${match?.service}. ${contactMethod ?? match?.next ?? ""}`),
     ...trace.limitations,
   ];
-  return { ...outcome(`Found ${ranked.length} qualifying buyer requests or contract opportunities.`, findings, [],
-    ranked.length ? "completed-with-results" : trace.tools.some((tool) => tool.status === "blocked") &&
-      !trace.tools.some((tool) => ["ok", "empty"].includes(tool.status)) ? "blocked" : "completed-with-no-matches"),
+  const unavailable = !ids.size && !ctx.inboxCheck && !all.size;
+  const summary = unavailable ? "Lead search skipped. No approved sources or saved requests were available."
+    : `Found ${ranked.length} qualifying buyer requests or contract opportunities.`;
+  return { ...outcome(summary, findings, [], unavailable ? "skipped" : ranked.length ? "completed-with-results" :
+    trace.tools.some((tool) => tool.status === "blocked") && !trace.tools.some((tool) => ["ok", "empty"].includes(tool.status)) ? "blocked" : "completed-with-no-matches"),
     leadIds: ranked.map(({ _id }) => _id) };
 };
 
@@ -384,7 +422,8 @@ const campaign: AgentFn = async (ctx, trace) => {
       observation: `${ctx.pipeline.contacted} marked contacted or later and ${ctx.pipeline.won} marked won.` }] : []),
   ];
   const goal = objectiveLabels[ctx.input.objective ?? "complete"];
-  const ai = await trace.ask("campaign", { goal, counts, priorLimitations: earlier.filter(([, result]) => ["blocked", "skipped"].includes(result.outcome ?? "")).map(([agent]) => agent) });
+  const ai = ctx.input.objective === "performance" && ctx.performance?.length
+    ? await trace.ask("campaign", { goal, reports: ctx.performance.length }) : undefined;
   const limitations = [
     ...trace.limitations, ...(ctx.performance?.length ? [] : ["No gig statistics were available for this run."]),
     ...earlier.filter(([, output]) => output.outcome === "blocked").map(([agent]) => `${agent} was blocked. See that step for its limits.`),
@@ -421,7 +460,9 @@ export async function executeAgent(agent: Agent, ctx: AgentContext) {
     tools: trace.tools, evidence: trace.evidence, ai: trace.ai, records, ms: Date.now() - trace.started,
     limitations: [...new Set(trace.limitations)], next: result.plan?.actions[0]?.title ??
       (result.drafts.length ? "Review drafts before applying changes manually." :
-        result.outcome === "blocked" ? "Check the provider or evidence issue before rerunning." : "Inspect the results for the next step."),
+        trace.ai.status === "invalid" ? "Review the validation detail and rerun this task to try again." :
+          (agent === "profile" || agent === "gigs") && blockedAi(trace.ai) ? "Review any audit findings, then check AI drafting in Settings and rerun for drafts." :
+          result.outcome === "blocked" ? "Check the provider or evidence issue before rerunning." : "Inspect the results for the next step."),
     startedAt: new Date(trace.started).toISOString(),
   };
   return { result, execution };

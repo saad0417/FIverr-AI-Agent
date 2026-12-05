@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { chmod, lstat, mkdir, open, readFile, writeFile, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { dashboardPort, readN8nPort, reserveProjectPorts } from "../src/local-ports.ts";
-import { dashboardAuthorization, dashboardKeyPath, privateKey } from "../src/local-access.ts";
+import { dashboardKeyPath, privateKey } from "../src/local-access.ts";
 
 const root = resolve("data");
 const workflowRoot = resolve("workflows");
@@ -102,7 +102,7 @@ async function main() {
   });
   await privateDirectory(root);
   await privateDirectory(n8nHome);
-  const [key, dashboardKey] = await Promise.all([privateKey(keyPath), privateKey(dashboardKeyPath)]);
+  const [key] = await Promise.all([privateKey(keyPath), privateKey(dashboardKeyPath)]);
   const noProxy = [process.env.NO_PROXY, process.env.no_proxy, "127.0.0.1", "localhost"].filter(Boolean).join(",");
   const env = {
     ...serviceEnv,
@@ -219,7 +219,7 @@ async function main() {
     console.log(`Starting project n8n at ${n8nOrigin} with its task broker at ${brokerOrigin}.`);
     service("n8n", n8nBin, ["start"], runtimeEnv);
     await Promise.all([
-      waitFor(`${origin}/api/health`, { headers: { Authorization: dashboardAuthorization(dashboardKey) } }),
+      waitFor(`${origin}/api/health`, { headers: { "x-fiverr-workflow-key": key } }),
       waitFor(`${n8nOrigin}/healthz/readiness`),
       waitFor(`${brokerOrigin}/healthz`),
     ]);
