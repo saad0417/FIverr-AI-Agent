@@ -1,18 +1,48 @@
 {
   "name": "fiverr-ai-agent",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
-    "phase0": "node phase0/check.ts"
+    "phase0": "node phase0/check.ts",
+    "build": "vite build",
+    "check": "tsc --noEmit",
+    "test": "node --test --experimental-test-isolation=none tests/*.test.ts",
+    "test:live": "node tests/live.ts",
+    "start": "node scripts/start.ts",
+    "setup:n8n": "npm install --prefix .n8n-runtime --no-audit --no-fund n8n@2.35.7"
   },
   "dependencies": {
-    "@modelcontextprotocol/client": "^2.0.0",
-    "@openai/codex-sdk": "^0.172.0",
-    "mongodb": "7.7.0",
+    "@modelcontextprotocol/sdk": "1.26.0",
+    "csv-parse": "6.2.1",
+    "express": "5.3.0",
+    "mongodb": "6.22.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "0.35.5",
     "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "@openai/codex-sdk": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3",
+    "vite": "https://registry.npmjs.org/vite/-/vite-7.3.7.tgz"
+  },
+  "overrides": {
+    "whatwg-url": "14.2.0",
+    "sharp": {
+      "semver": "7.8.5"
+    },
+    "@modelcontextprotocol/sdk": {
+      "pkce-challenge": "5.0.0"
+    }
   }
 }

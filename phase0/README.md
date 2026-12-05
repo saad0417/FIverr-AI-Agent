@@ -1,7 +1,7 @@
 # Phase 0 integration results
 
 **Run date** 1 December 2026  
-**Scope** Real integration probes for the existing ChatGPT login, official Fiverr MCP, and local MongoDB. Phase 1 is pending approval.
+**Scope** Historical baseline for the existing ChatGPT login, official Fiverr MCP, and local MongoDB. See the [current implementation audit](../IMPLEMENTATION_REPORT.md) for later changes and tests.
 
 | Required check | Outcome | Evidence |
 | --- | --- | --- |

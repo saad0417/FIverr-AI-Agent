@@ -42,7 +42,6 @@ async function checkMongo() {
       directConnection: true,
       serverSelectionTimeoutMS: 4_000,
       connectTimeoutMS: 3_000,
-      timeoutMS: 4_000,
     });
     try {
       const response = await client.db("admin").command({ ping: 1 });
@@ -61,7 +60,8 @@ async function checkFiverr() {
   const published = "Fiverr published gigs";
   const signal = AbortSignal.timeout(15_000);
   try {
-    const { Client, StreamableHTTPClientTransport } = await import("@modelcontextprotocol/client");
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const { z } = await import("zod");
     const client = new Client({ name: "fiverr-ai-agent-phase0", version: "0.0.0" });
     const transport = new StreamableHTTPClientTransport(fiverrUrl, {
@@ -99,7 +99,7 @@ async function checkFiverr() {
           arguments: { username: seller, limit: 20, ...(cursor ? { end_cursor: cursor } : {}) },
         });
         assert(!result.isError, "Fiverr returned a tool error for list_seller_gigs.");
-        const content = result.content?.find((item) => item.type === "text");
+        const content = Array.isArray(result.content) ? result.content.find((item) => item.type === "text") : undefined;
         const payload = result.structuredContent ?? (content && JSON.parse(content.text));
         const { data, pagination } = pageSchema.parse(payload);
         for (const gig of data) {

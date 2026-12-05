@@ -1,0 +1,384 @@
+{
+  "id": "FiverrCampaign01",
+  "name": "Fiverr local campaign",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fiverr-campaign-v1",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "0e57c0aa-1728-44d0-9650-288e8a969475",
+      "name": "Local webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "1b043a86-b590-4399-b205-a6624f65275b",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "FiverrLocalHeader01",
+          "name": "Fiverr local workflow key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/research' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "a0f3ec3f-fcc0-4358-a5ab-130c89aa570f",
+      "name": "Market Research",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/profile' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "6525c46d-99bc-4ce0-9185-508cc8124209",
+      "name": "Profile Manager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/leads' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "72e7c517-2e8e-4000-9252-30673f41fa59",
+      "name": "Lead Hunter",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        750,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/gigs' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "fff2f88d-bf31-4415-aa9a-86361e0a013c",
+      "name": "Gig Manager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1000,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/creative' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "4a24aec4-6857-4fb2-838f-911a222dbd45",
+      "name": "Creative",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1250,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/sales' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "f4690dc7-a791-4f25-94e1-e0c24de3ca12",
+      "name": "Sales Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1500,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/steps/campaign' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 135000
+        }
+      },
+      "id": "a9f2fa85-4a5d-419f-a70a-746865ae738e",
+      "name": "Campaign Manager",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1750,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://127.0.0.1:4317/internal/campaigns/' + encodeURIComponent($('Local webhook').first().json.body.campaignId) + '/finish' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { runId: $('Local webhook').first().json.body.runId } }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "id": "1031cb18-e2d7-4635-a713-0e888db9b25f",
+      "name": "Record completion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Local webhook": {
+      "main": [
+        [
+          {
+            "node": "Market Research",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Market Research": {
+      "main": [
+        [
+          {
+            "node": "Profile Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Profile Manager": {
+      "main": [
+        [
+          {
+            "node": "Lead Hunter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Hunter": {
+      "main": [
+        [
+          {
+            "node": "Gig Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gig Manager": {
+      "main": [
+        [
+          {
+            "node": "Creative",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Creative": {
+      "main": [
+        [
+          {
+            "node": "Sales Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sales Agent": {
+      "main": [
+        [
+          {
+            "node": "Campaign Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Campaign Manager": {
+      "main": [
+        [
+          {
+            "node": "Record completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "versionId": "51755712-75a5-4288-aaf1-118928f7f70b",
+  "pinData": {}
+}

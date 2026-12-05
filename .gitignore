@@ -4,3 +4,5 @@ node_modules/
 !.env.example
 .phase0-*/
 data/
+dist/
+.n8n-runtime/

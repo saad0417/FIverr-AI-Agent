@@ -1,0 +1,80 @@
+{
+  "id": "FiverrSmoke001",
+  "name": "Fiverr local connectivity",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "fiverr-connectivity-v1",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "d18ce579-cc5d-4bc8-b598-c84d51865f46",
+      "name": "Local webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "2e4b6506-a5ce-4eff-a913-8835e8584364",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "FiverrLocalHeader01",
+          "name": "Fiverr local workflow key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:4317/internal/health",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-fiverr-workflow-key",
+              "value": "={{ $('Local webhook').first().json.headers['x-fiverr-workflow-key'] }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "id": "cc7939bb-eba4-4b83-b7ea-1b1f59bf38d1",
+      "name": "Check Express",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        250,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Local webhook": {
+      "main": [
+        [
+          {
+            "node": "Check Express",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "versionId": "d982fb24-c89d-414f-ade1-fd154fec0774",
+  "pinData": {}
+}
